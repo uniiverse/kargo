@@ -704,6 +704,16 @@ type Update struct {
 	Values map[string]interface{} `json:"values"`
 }
 
+type StringReplacerConfig struct {
+	// InPath is the path to a YAML file containing Kubernetes manifests. The file may contain
+	// multiple documents separated by '---'. One of the documents must be a ConfigMap with the
+	// annotation universe.engineer/string-replacer: "true" whose data entries drive the string
+	// substitutions.
+	InPath string `json:"inPath"`
+	// OutPath is the path to write the resulting YAML after replacements have been applied.
+	OutPath string `json:"outPath"`
+}
+
 type TarConfig struct {
 	// DirMode is an octal mode (e.g. "0755") to record for every directory in the archive
 	// instead of the directory's own mode. It must not be world-writable.
