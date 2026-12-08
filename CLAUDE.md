@@ -10,7 +10,7 @@ This repository is **uniiverse/kargo**, a fork of upstream **akuity/kargo**
 | Branch | Role |
 |--------|------|
 | `main` | Pristine mirror of `upstream/main`. **Fast-forward only — never commit custom work here.** Keeps a clean diff against upstream. |
-| `universe` | Integration branch holding all custom changes. Based on the latest upstream **release tag** (started at `v1.10.7`), not `upstream/main`. Last synced: **`v1.12.5`**. |
+| `universe` | Integration branch holding all custom changes. Based on the latest upstream **release tag** (started at `v1.10.7`), not `upstream/main`. Last synced: **`v1.12.8`**. |
 | `feat/*` | Short-lived branches off `universe` for individual changes. |
 
 ## Syncing with upstream
