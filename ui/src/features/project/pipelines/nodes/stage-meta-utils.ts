@@ -3,6 +3,10 @@ import { generatePath } from 'react-router-dom';
 
 import { paths } from '@ui/config/paths';
 import { ColorContext } from '@ui/context/colors';
+import {
+  createdPromotionRetryDelay,
+  shouldRetryCreatedPromotion
+} from '@ui/features/project/pipelines/promotion/created-promotion';
 import { ColorMapHex, parseColorAnnotation } from '@ui/features/stage/utils';
 import { useGetPromotion } from '@ui/gen/api/v2/core/core';
 import { PromotionReference, PromotionRequestReference, Stage } from '@ui/gen/api/v2/models';
@@ -11,6 +15,8 @@ import { getContrastTextColor } from '@ui/utils/get-contrast-text-color';
 import { IAction, useActionContext } from '../context/action-context';
 import { useDictionaryContext } from '../context/dictionary-context';
 import { useFreightTimelineControllerContext } from '../context/freight-timeline-controller-context';
+
+export const NODE_TEXT_SUFFIX_LENGTH = 12;
 
 export const isStageControlFlow = (stage: Stage) =>
   (stage?.spec?.promotionTemplate?.spec?.steps?.length || 0) <= 0;
@@ -132,7 +138,10 @@ export const useCurrentPromotion = (stage: Stage) => {
     query: {
       enabled: !!currentPromotion,
       staleTime: 10 * 1000,
-      gcTime: 10 * 1000
+      gcTime: 10 * 1000,
+      retry: shouldRetryCreatedPromotion,
+      retryDelay: createdPromotionRetryDelay,
+      meta: { silent404: true }
     }
   });
 

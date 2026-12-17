@@ -17,9 +17,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	kargoapi "github.com/akuity/kargo/api/v1alpha1"
 	"github.com/akuity/kargo/pkg/credentials"
+	"github.com/akuity/kargo/pkg/credentials/basic"
+	credsk8s "github.com/akuity/kargo/pkg/credentials/kubernetes"
 )
 
 func Test_warehouse(t *testing.T) {
@@ -1284,6 +1287,7 @@ func Test_getSecret(t *testing.T) {
 		args            []any
 		cache           *cache.Cache
 		hasDirectAccess bool
+		interceptor     interceptor.Funcs
 		assertions      func(t *testing.T, cache *cache.Cache, result any, err error)
 	}{
 		{
@@ -1319,6 +1323,19 @@ func Test_getSecret(t *testing.T) {
 				assert.IsType(t, map[string]string{}, result)
 				assert.Empty(t, result)
 				assert.Nil(t, cache)
+			},
+		},
+		{
+			name: "error getting Secret",
+			args: []any{testSecret},
+			interceptor: interceptor.Funcs{
+				Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+					return errors.New("something went wrong")
+				},
+			},
+			assertions: func(t *testing.T, _ *cache.Cache, result any, err error) {
+				assert.EqualError(t, err, `failed to get secret "fake-secret": something went wrong`)
+				assert.Nil(t, result)
 			},
 		},
 		{
@@ -1451,6 +1468,7 @@ func Test_getSecret(t *testing.T) {
 			c := fake.NewClientBuilder().
 				WithScheme(scheme).
 				WithObjects(tt.objects...).
+				WithInterceptorFuncs(tt.interceptor).
 				Build()
 
 			fn := getSecret(ctx, c, tt.cache, testProject, tt.hasDirectAccess)
@@ -1540,6 +1558,7 @@ func Test_getRepoCredentials(t *testing.T) {
 					string,
 					credentials.Type,
 					string,
+					*credentials.GetOptions,
 				) (*credentials.Credentials, error) {
 					return nil, errors.New("something went wrong")
 				},
@@ -1582,6 +1601,7 @@ func Test_getRepoCredentials(t *testing.T) {
 					string,
 					credentials.Type,
 					string,
+					*credentials.GetOptions,
 				) (*credentials.Credentials, error) {
 					assert.Fail(t, "database should not be queried on a cache hit")
 					return nil, nil
@@ -1604,10 +1624,12 @@ func Test_getRepoCredentials(t *testing.T) {
 					namespace string,
 					credType credentials.Type,
 					repo string,
+					opts *credentials.GetOptions,
 				) (*credentials.Credentials, error) {
 					assert.Equal(t, testProject, namespace)
 					assert.Equal(t, credentials.TypeGit, credType)
 					assert.Equal(t, testRepoURL, repo)
+					assert.Nil(t, opts)
 					return &credentials.Credentials{
 						Username: "user",
 						Password: "token",
@@ -1631,6 +1653,7 @@ func Test_getRepoCredentials(t *testing.T) {
 					string,
 					credentials.Type,
 					string,
+					*credentials.GetOptions,
 				) (*credentials.Credentials, error) {
 					return &credentials.Credentials{
 						Username:      "user",
@@ -1657,6 +1680,7 @@ func Test_getRepoCredentials(t *testing.T) {
 					string,
 					credentials.Type,
 					string,
+					*credentials.GetOptions,
 				) (*credentials.Credentials, error) {
 					return &credentials.Credentials{
 						Username: "user",
@@ -1682,6 +1706,35 @@ func Test_getRepoCredentials(t *testing.T) {
 			},
 		},
 		{
+			// Credentials that are not the Project's own (e.g. those from the
+			// shared resources namespace or obtained using the controller's own
+			// cloud identity) are available only to lookups that permit fallback.
+			// This function must never permit it.
+			name: "fallback credentials are never returned",
+			credsDB: &credentials.FakeDB{
+				GetFn: func(
+					_ context.Context,
+					_ string,
+					_ credentials.Type,
+					_ string,
+					opts *credentials.GetOptions,
+				) (*credentials.Credentials, error) {
+					if opts == nil || !opts.AllowFallback {
+						return nil, nil
+					}
+					return &credentials.Credentials{
+						Username: "shared-user",
+						Password: "shared-token",
+					}, nil
+				},
+			},
+			args: []any{testRepoURL, "git"},
+			assertions: func(t *testing.T, _ *cache.Cache, result any, err error) {
+				assert.NoError(t, err)
+				assert.Nil(t, result)
+			},
+		},
+		{
 			name: "cached credentials skip database lookup",
 			credsDB: &credentials.FakeDB{
 				GetFn: func(
@@ -1689,6 +1742,7 @@ func Test_getRepoCredentials(t *testing.T) {
 					string,
 					credentials.Type,
 					string,
+					*credentials.GetOptions,
 				) (*credentials.Credentials, error) {
 					assert.Fail(t, "database should not be queried on a cache hit")
 					return nil, nil
@@ -1716,6 +1770,74 @@ func Test_getRepoCredentials(t *testing.T) {
 	}
 }
 
+func Test_getRepoCredentials_sharedResourcesNamespace(t *testing.T) {
+	const (
+		testProject         = "fake-project"
+		testSharedNamespace = "kargo-shared-resources"
+		testSharedRepoURL   = "https://github.com/example/shared.git"
+		testProjectRepoURL  = "https://github.com/example/project.git"
+	)
+
+	gitCredsLabels := map[string]string{
+		kargoapi.LabelKeyCredentialType: credentials.TypeGit.String(),
+	}
+	provider := &basic.CredentialProvider{}
+	credsDB := credsk8s.NewDatabase(
+		fake.NewClientBuilder().WithObjects(
+			&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "shared-creds",
+					Namespace: testSharedNamespace,
+					Labels:    gitCredsLabels,
+				},
+				Data: map[string][]byte{
+					credentials.FieldRepoURL:  []byte(testSharedRepoURL),
+					credentials.FieldUsername: []byte("shared-user"),
+					credentials.FieldPassword: []byte("shared-password"),
+				},
+			},
+			&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "project-creds",
+					Namespace: testProject,
+					Labels:    gitCredsLabels,
+				},
+				Data: map[string][]byte{
+					credentials.FieldRepoURL:  []byte(testProjectRepoURL),
+					credentials.FieldUsername: []byte("project-user"),
+					credentials.FieldPassword: []byte("project-password"),
+				},
+			},
+		).Build(),
+		nil,
+		credentials.MustNewProviderRegistry(credentials.ProviderRegistration{
+			Predicate: provider.Supports,
+			Value:     provider,
+		}),
+		credsk8s.DatabaseConfig{SharedResourcesNamespace: testSharedNamespace},
+	)
+
+	fn := getRepoCredentials(t.Context(), credsDB, nil, testProject)
+
+	// Credentials in the shared resources namespace are usable by all Projects,
+	// but their values must never be exposed to any Project's users.
+	result, err := fn(testSharedRepoURL, "git")
+	require.NoError(t, err)
+	require.Nil(t, result)
+
+	// The Project's own credentials are still returned.
+	result, err = fn(testProjectRepoURL, "git")
+	require.NoError(t, err)
+	require.Equal(
+		t,
+		credentials.Credentials{
+			Username: "project-user",
+			Password: "project-password",
+		},
+		result,
+	)
+}
+
 func TestRepoCredentials(t *testing.T) {
 	const testProject = "fake-project"
 	const testRepoURL = "https://github.com/example/repo.git"
@@ -1726,6 +1848,7 @@ func TestRepoCredentials(t *testing.T) {
 			_ string,
 			_ credentials.Type,
 			repoURL string,
+			_ *credentials.GetOptions,
 		) (*credentials.Credentials, error) {
 			if repoURL != testRepoURL {
 				return nil, nil

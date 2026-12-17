@@ -16,11 +16,12 @@ import (
 	"github.com/akuity/kargo/pkg/promotion"
 	"github.com/akuity/kargo/pkg/x/promotion/runner/builtin"
 
-	_ "github.com/akuity/kargo/pkg/gitprovider/azure"           // Azure provider registration
-	_ "github.com/akuity/kargo/pkg/gitprovider/bitbucket/cloud" // Bitbucket Cloud provider registration
-	_ "github.com/akuity/kargo/pkg/gitprovider/gitea"           // Gitea provider registration
-	_ "github.com/akuity/kargo/pkg/gitprovider/github"          // GitHub provider registration
-	_ "github.com/akuity/kargo/pkg/gitprovider/gitlab"          // GitLab provider registration
+	_ "github.com/akuity/kargo/pkg/gitprovider/azure"                // Azure provider registration
+	_ "github.com/akuity/kargo/pkg/gitprovider/bitbucket/cloud"      // Bitbucket Cloud provider registration
+	_ "github.com/akuity/kargo/pkg/gitprovider/bitbucket/datacenter" // Bitbucket Data Center provider registration
+	_ "github.com/akuity/kargo/pkg/gitprovider/gitea"                // Gitea provider registration
+	_ "github.com/akuity/kargo/pkg/gitprovider/github"               // GitHub provider registration
+	_ "github.com/akuity/kargo/pkg/gitprovider/gitlab"               // GitLab provider registration
 )
 
 const stepKindGitOpenPR = "git-open-pr"
@@ -107,6 +108,7 @@ func (g *gitPROpener) run(
 		stepCtx.Project,
 		credentials.TypeGit,
 		cfg.RepoURL,
+		&credentials.GetOptions{AllowFallback: true},
 	)
 	if err != nil {
 		return promotion.StepResult{Status: kargoapi.PromotionStepStatusErrored},
